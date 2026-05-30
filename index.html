@@ -108,13 +108,64 @@
 
     </div>
 
-    <script>
-        // 초기 샘플 데이터
-        let stocks = [
-            { id: 1, date: '2026-05-10', name: '삼성전자', quantity: 100, buyPrice: 74000, sellPrice: 81000, p1: 'AI 반도체 수요 증가 기대', p2: '68,000원 이탈 시 매도', p3: '외인 매수세 유입', p4: '목표가 도달로 일부 익절' },
-            { id: 2, date: '2026-05-15', name: '현대차', quantity: 50, buyPrice: 200000, sellPrice: 195000, p1: '주주환원 정책 기대감', p2: '180,000원 지지선', p3: '일시적 조정', p4: '' },
-            { id: 3, date: '2026-05-28', name: 'NAVER', quantity: 30, buyPrice: 180000, sellPrice: null, p1: '신규 AI 서비스 런칭 대기', p2: '165,000원 하회 시 손절', p3: '', p4: '' }
-        ];
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInWithCustomToken, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, collection, onSnapshot, addDoc, deleteDoc, doc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // 상태 관리
+        let stocks = [];
+        let db, auth, currentUserId, appId;
+
+        // 클라우드 저장소(Firebase) 초기화 및 인증
+        try {
+            const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {};
+            appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+            
+            const app = initializeApp(firebaseConfig);
+            auth = getAuth(app);
+            db = getFirestore(app);
+
+            const initAuth = async () => {
+                if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                    await signInWithCustomToken(auth, __initial_auth_token);
+                } else {
+                    await signInAnonymously(auth);
+                }
+            };
+            
+            initAuth().then(() => {
+                onAuthStateChanged(auth, (user) => {
+                    if (user) {
+                        currentUserId = user.uid;
+                        loadStocksFromCloud();
+                    } else {
+                        currentUserId = null;
+                        stocks = [];
+                        render();
+                    }
+                });
+            }).catch(err => console.error("인증 실패:", err));
+        } catch (error) {
+            console.error("클라우드 설정 오류:", error);
+            // 환경 변수가 없는 경우 작동을 위한 에러 방지
+        }
+
+        // 클라우드에서 데이터 실시간 불러오기
+        function loadStocksFromCloud() {
+            if (!currentUserId || !db) return;
+            const stocksRef = collection(db, 'artifacts', appId, 'users', currentUserId, 'stocks');
+            
+            onSnapshot(stocksRef, (snapshot) => {
+                stocks = snapshot.docs.map(doc => ({
+                    id: doc.id,
+                    ...doc.data()
+                }));
+                render();
+            }, (error) => {
+                console.error("데이터 불러오기 실패:", error);
+            });
+        }
 
         function calculateReturn(buy, sell) {
             if(!sell) return 0;
@@ -139,7 +190,7 @@
             let totalReturnRate = 0;
             let count = 0;
 
-            // 최신 날짜가 위로 오도록 정렬 (옵션)
+            // 최신 날짜가 위로 오도록 정렬
             const sortedStocks = [...stocks].sort((a, b) => new Date(b.date) - new Date(a.date));
 
             sortedStocks.forEach(stock => {
@@ -173,7 +224,7 @@
                     <td class="p-3">${stock.sellPrice ? formatNumber(stock.sellPrice) + '원' : '-'}</td>
                     <td class="p-3 ${returnColorClass}">${returnText}</td>
                     <td class="p-3 text-center">
-                        <button onclick="deleteStock(${stock.id})" class="text-red-400 hover:text-red-600 hover:bg-red-50 p-1 rounded transition">
+                        <button onclick="deleteStock('${stock.id}')" class="text-red-400 hover:text-red-600 hover:bg-red-50 p-1 rounded transition">
                             <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 mx-auto" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
                             </svg>
@@ -224,7 +275,7 @@
             avgReturnEl.textContent = avgPrefix + avgReturn.toFixed(2) + '%';
         }
 
-        function addStock() {
+        async function addStock() {
             const date = document.getElementById('dateInput').value;
             const name = document.getElementById('nameInput').value.trim();
             const quantity = Number(document.getElementById('quantityInput').value);
@@ -241,32 +292,52 @@
                 return;
             }
 
-            stocks.push({
-                id: Date.now(),
-                date, name, quantity, buyPrice, sellPrice, p1, p2, p3, p4
-            });
+            const newStock = {
+                date, name, quantity, buyPrice, sellPrice, p1, p2, p3, p4,
+                createdAt: Date.now()
+            };
 
-            // 입력 폼 초기화 (날짜는 유지)
-            document.getElementById('nameInput').value = '';
-            document.getElementById('quantityInput').value = '';
-            document.getElementById('buyPriceInput').value = '';
-            document.getElementById('sellPriceInput').value = '';
-            document.getElementById('p1').value = '';
-            document.getElementById('p2').value = '';
-            document.getElementById('p3').value = '';
-            document.getElementById('p4').value = '';
-            
-            render();
-        }
-
-        function deleteStock(id) {
-            if(confirm('이 투자 기록을 삭제하시겠습니까?')) {
-                stocks = stocks.filter(s => s.id !== id);
-                render();
+            if (currentUserId && db) {
+                try {
+                    const stocksRef = collection(db, 'artifacts', appId, 'users', currentUserId, 'stocks');
+                    await addDoc(stocksRef, newStock);
+                    
+                    // 입력 폼 초기화 (날짜는 유지)
+                    document.getElementById('nameInput').value = '';
+                    document.getElementById('quantityInput').value = '';
+                    document.getElementById('buyPriceInput').value = '';
+                    document.getElementById('sellPriceInput').value = '';
+                    document.getElementById('p1').value = '';
+                    document.getElementById('p2').value = '';
+                    document.getElementById('p3').value = '';
+                    document.getElementById('p4').value = '';
+                } catch (e) {
+                    console.error("저장 실패:", e);
+                    alert("기록 추가에 실패했습니다.");
+                }
+            } else {
+                alert("클라우드 연결 중입니다. 잠시 후 다시 시도해주세요.");
             }
         }
 
-        // 오늘 날짜 기본 세팅 및 최초 렌더링
+        async function deleteStock(id) {
+            if(confirm('이 투자 기록을 삭제하시겠습니까?')) {
+                if (currentUserId && db) {
+                    try {
+                        await deleteDoc(doc(db, 'artifacts', appId, 'users', currentUserId, 'stocks', id));
+                    } catch (e) {
+                        console.error("삭제 실패:", e);
+                        alert("기록 삭제에 실패했습니다.");
+                    }
+                }
+            }
+        }
+
+        // HTML 태그에서 함수를 호출할 수 있도록 window 객체에 할당
+        window.addStock = addStock;
+        window.deleteStock = deleteStock;
+
+        // 오늘 날짜 기본 세팅 및 빈 화면 최초 렌더링
         document.getElementById('dateInput').valueAsDate = new Date();
         render();
     </script>
